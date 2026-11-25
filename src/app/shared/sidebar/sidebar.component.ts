@@ -101,11 +101,12 @@ export class SidebarComponent implements OnInit, OnDestroy {
     switch (section) {
       case 'intelligence':
         return this.canAccess('Dashboard') ||
-               this.canAccess('Revenue Leakage') ||
                this.canAccess('AI Buyer Score') ||
                this.canAccess('Analytics');
       case 'pipeline':
         return this.canAccess('Prospects') ||
+               this.canAccess('Customers') ||
+               this.canAccess('Revenue Leakage') ||
                this.canAccess('Follow-ups') ||
                this.canAccess('Alerts');
       case 'siteVisitOps':
@@ -114,7 +115,6 @@ export class SidebarComponent implements OnInit, OnDestroy {
                this.canAccess('My Trips');
       case 'administration':
         return this.canAccess('Projects') ||
-               this.canAccess('Fleet') ||
                this.canAccess('Team') ||
                this.canAccess('Access Control') ||
                this.canAccess('Settings') ||

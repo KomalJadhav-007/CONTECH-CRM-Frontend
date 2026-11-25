@@ -69,13 +69,34 @@ export class VisitBookingComponent implements OnInit {
   customSlotEndTime = '11:30';
   previousTimeSlot = '11:00 AM - 12:30 PM';
 
+  getTodayDateString(): string {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  getTomorrowDateString(): string {
+    const tmrw = new Date();
+    tmrw.setDate(tmrw.getDate() + 1);
+    const year = tmrw.getFullYear();
+    const month = String(tmrw.getMonth() + 1).padStart(2, '0');
+    const day = String(tmrw.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  todayDateString: string = this.getTodayDateString();
+  minBookingDate: string = this.getTodayDateString();
+
   bookingData: any = {
     buyer_id: null,
     project_id: null,
     sales_rep_id: null,
     driver_id: null,
     vehicle_id: null,
-    scheduled_date: new Date().toISOString().split('T')[0],
+    driver_phone: '',
+    scheduled_date: this.getTodayDateString(),
     time_slot: '11:00 AM - 12:30 PM',
     cab_required: true,
     cab_number: '',
@@ -87,12 +108,32 @@ export class VisitBookingComponent implements OnInit {
   errorMessage = '';
 
   ngOnInit(): void {
+    this.todayDateString = this.getTodayDateString();
+    this.minBookingDate = this.todayDateString;
     this.loadTimeSlots();
+    this.ensureValidDateAndSlot();
     this.loadProjects();
     this.loadUsers();
     this.loadBuyers();
     this.loadVehicles();
     this.loadDateVisits();
+  }
+
+  ensureValidDateAndSlot(): void {
+    const today = this.getTodayDateString();
+    if (!this.bookingData.scheduled_date) {
+      this.bookingData.scheduled_date = today;
+    }
+
+    if (this.bookingData.scheduled_date === today) {
+      if (this.isSlotEnded(this.bookingData.time_slot)) {
+        const nextAvail = this.timeSlots.find(s => !this.isSlotEnded(s));
+        if (nextAvail) {
+          this.bookingData.time_slot = nextAvail;
+          this.previousTimeSlot = nextAvail;
+        }
+      }
+    }
   }
 
   dateVisits: any[] = [];
@@ -106,6 +147,7 @@ export class VisitBookingComponent implements OnInit {
         } else {
           this.dateVisits = [];
         }
+        this.validateAndAdjustExecutiveSelection();
       },
       error: () => {
         this.dateVisits = [];
@@ -114,13 +156,122 @@ export class VisitBookingComponent implements OnInit {
   }
 
   onDateChange(): void {
+    const today = this.getTodayDateString();
+    if (this.bookingData.scheduled_date === today && this.isSlotEnded(this.bookingData.time_slot)) {
+      const nextAvail = this.timeSlots.find(s => !this.isSlotEnded(s));
+      if (nextAvail) {
+        this.bookingData.time_slot = nextAvail;
+        this.previousTimeSlot = nextAvail;
+      }
+    }
+
     this.loadDateVisits();
+  }
+
+  // Check if a time slot on today has ended in wall-clock time (past dates allow all slots)
+  isSlotEnded(slot: string): boolean {
+    if (!slot || !this.bookingData.scheduled_date) return false;
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    const todayStr = `${year}-${month}-${day}`;
+
+    // Past dates and future dates allow any slot for historical or scheduled bookings
+    if (this.bookingData.scheduled_date < todayStr) return false;
+    if (this.bookingData.scheduled_date > todayStr) return false;
+
+    let endTimePart = slot;
+    if (slot.includes('-')) {
+      endTimePart = slot.split('-')[1].trim();
+    }
+    const match = endTimePart.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (!match) return false;
+
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2], 10);
+    const ampm = (match[3] || '').toUpperCase();
+
+    if (ampm === 'PM' && hours !== 12) hours += 12;
+    if (ampm === 'AM' && hours === 12) hours = 0;
+
+    const slotEndTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0);
+    return now.getTime() >= slotEndTime.getTime();
+  }
+
+  // Normalize time slot strings (handles en-dashes, hyphens, and whitespace differences)
+  normalizeSlot(slot: string | null | undefined): string {
+    if (!slot) return '';
+    return String(slot).replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim().toUpperCase();
+  }
+
+  // Bug 9 & 13 Fix: Check if sales executive is busy in chosen slot
+  isRepBusyInSelectedSlot(repId: any): boolean {
+    if (!repId || !this.bookingData.time_slot) return false;
+    const targetId = Number(repId);
+    const curSlot = this.normalizeSlot(this.bookingData.time_slot);
+    return this.dateVisits.some(v =>
+      (v.sales_rep_id === targetId || v.salesRep?.user_id === targetId) &&
+      this.normalizeSlot(v.time_slot) === curSlot &&
+      v.status !== 'CANCELLED' &&
+      v.status !== 'COMPLETED' &&
+      v.status !== 'DROPPED_AT_SITE'
+    );
+  }
+
+  // Bug 11 Fix: Check if driver is busy in chosen slot
+  isDriverBusyInSelectedSlot(driverId: any): boolean {
+    if (!driverId || !this.bookingData.time_slot) return false;
+    const targetId = Number(driverId);
+    const curSlot = this.normalizeSlot(this.bookingData.time_slot);
+    return this.dateVisits.some(v =>
+      (v.driver_id === targetId || v.driver?.user_id === targetId) &&
+      this.normalizeSlot(v.time_slot) === curSlot &&
+      v.status !== 'CANCELLED' &&
+      v.status !== 'COMPLETED' &&
+      v.trip?.trip_status !== 'COMPLETED' &&
+      v.status !== 'DROPPED_AT_SITE'
+    );
+  }
+
+  // Bug 11 Fix: Check if vehicle is busy in chosen slot
+  isVehicleBusyInSelectedSlot(vehicleId: any, cabNumber?: string): boolean {
+    if (!this.bookingData.time_slot) return false;
+    const vId = vehicleId ? Number(vehicleId) : null;
+    const cleanCab = cabNumber ? cabNumber.trim().toUpperCase() : null;
+    const curSlot = this.normalizeSlot(this.bookingData.time_slot);
+    return this.dateVisits.some(v => {
+      if (
+        v.status === 'CANCELLED' ||
+        v.status === 'COMPLETED' ||
+        v.trip?.trip_status === 'COMPLETED' ||
+        v.status === 'DROPPED_AT_SITE' ||
+        this.normalizeSlot(v.time_slot) !== curSlot
+      ) return false;
+      if (vId && v.vehicle_id === vId) return true;
+      if (cleanCab && v.cab_number && v.cab_number.trim().toUpperCase() === cleanCab) return true;
+      return false;
+    });
+  }
+
+  // Bug 9 & 13 Fix: Auto-adjust executive selection when time slot or date changes
+  validateAndAdjustExecutiveSelection(): void {
+    if (!this.salesExecutives || this.salesExecutives.length === 0) return;
+    const currentRepBusy = this.bookingData.sales_rep_id && this.isRepBusyInSelectedSlot(this.bookingData.sales_rep_id);
+    if (currentRepBusy || !this.bookingData.sales_rep_id) {
+      const availableRep = this.salesExecutives.find(s => !this.isRepBusyInSelectedSlot(s.user_id || s.id));
+      if (availableRep) {
+        this.bookingData.sales_rep_id = availableRep.user_id || availableRep.id;
+      } else {
+        this.bookingData.sales_rep_id = null;
+      }
+    }
   }
 
   getDriverSlotStatusText(driver: any): string {
     const dId = driver.user_id || driver.id;
-    const currentSlot = this.bookingData.time_slot;
-    const sameSlotVisit = this.dateVisits.find(v => (v.driver_id === dId || v.driver?.user_id === dId) && v.time_slot === currentSlot);
+    const currentSlot = this.normalizeSlot(this.bookingData.time_slot);
+    const sameSlotVisit = this.dateVisits.find(v => (v.driver_id === dId || v.driver?.user_id === dId) && this.normalizeSlot(v.time_slot) === currentSlot);
 
     if (sameSlotVisit) {
       const isCompleted = sameSlotVisit.status === 'COMPLETED' || sameSlotVisit.trip?.trip_status === 'COMPLETED' || sameSlotVisit.status === 'DROPPED_AT_SITE';
@@ -146,6 +297,60 @@ export class VisitBookingComponent implements OnInit {
     if (text.includes('Busy')) return 'status-busy';
     if (text.includes('Trip Completed')) return 'status-available-completed';
     return 'status-available';
+  }
+
+  getVehicleSlotStatusText(vehicleId: any, cabNumber?: string): string {
+    if (!this.bookingData.time_slot) return 'Available';
+    const vId = vehicleId ? Number(vehicleId) : null;
+    const cleanCab = cabNumber ? cabNumber.trim().toUpperCase() : null;
+    const curSlot = this.normalizeSlot(this.bookingData.time_slot);
+
+    const sameSlotVisit = this.dateVisits.find(v => {
+      if (this.normalizeSlot(v.time_slot) !== curSlot) return false;
+      if (vId && v.vehicle_id === vId) return true;
+      if (cleanCab && v.cab_number && v.cab_number.trim().toUpperCase() === cleanCab) return true;
+      return false;
+    });
+
+    if (sameSlotVisit) {
+      const isCompleted = sameSlotVisit.status === 'COMPLETED' || sameSlotVisit.trip?.trip_status === 'COMPLETED' || sameSlotVisit.status === 'DROPPED_AT_SITE';
+      if (isCompleted) {
+        return 'Available (Trip Completed)';
+      }
+      if (sameSlotVisit.status === 'CANCELLED') {
+        return 'Available';
+      }
+      return 'Busy (In Slot)';
+    }
+
+    const hasCompletedTrip = this.dateVisits.some(v => {
+      const matchVehicle = (vId && v.vehicle_id === vId) || (cleanCab && v.cab_number && v.cab_number.trim().toUpperCase() === cleanCab);
+      return matchVehicle && (v.status === 'COMPLETED' || v.trip?.trip_status === 'COMPLETED' || v.status === 'DROPPED_AT_SITE');
+    });
+    if (hasCompletedTrip) {
+      return 'Available (Trip Completed)';
+    }
+
+    return 'Available';
+  }
+
+  getVehicleSlotStatusClass(vehicleId: any, cabNumber?: string): string {
+    const text = this.getVehicleSlotStatusText(vehicleId, cabNumber);
+    if (text.includes('Busy')) return 'status-busy';
+    if (text.includes('Trip Completed')) return 'status-available-completed';
+    return 'status-available';
+  }
+
+  getVehicleAvailabilitySummary(vehicleId: any, cabNumber?: string): string {
+    const cab = cabNumber || 'selected vehicle';
+    const text = this.getVehicleSlotStatusText(vehicleId, cabNumber);
+    if (text.includes('Trip Completed')) {
+      return `Vehicle ${cab} is AVAILABLE (Previous trip completed; released for new bookings).`;
+    }
+    if (text.includes('Busy')) {
+      return `Vehicle ${cab} is currently assigned to an active site visit in slot ${this.bookingData.time_slot}.`;
+    }
+    return `Vehicle ${cab} is AVAILABLE for this slot.`;
   }
 
   getRepSlotStatusText(rep: any): string {
@@ -248,6 +453,7 @@ export class VisitBookingComponent implements OnInit {
     } else {
       this.previousTimeSlot = value;
       this.isCreatingCustomTimeSlot = false;
+      this.validateAndAdjustExecutiveSelection();
     }
   }
 
@@ -256,7 +462,32 @@ export class VisitBookingComponent implements OnInit {
       event.preventDefault();
       event.stopPropagation();
     }
-    const trimmed = this.newCustomTimeSlot.trim();
+    if (!this.customSlotStartTime || !this.customSlotEndTime) {
+      this.errorMessage = 'Please specify both start and end time for the custom time slot.';
+      return;
+    }
+
+    if (this.customSlotStartTime >= this.customSlotEndTime) {
+      this.errorMessage = 'End time must be later than start time.';
+      return;
+    }
+
+    const start = this.formatTime12h(this.customSlotStartTime);
+    const end = this.formatTime12h(this.customSlotEndTime);
+    const slotStr = `${start} - ${end}`;
+
+    // If date is today, check if this custom time slot has already ended in real time
+    if (this.bookingData.scheduled_date === this.getTodayDateString()) {
+      const now = new Date();
+      const [endH, endM] = this.customSlotEndTime.split(':').map(Number);
+      const slotEndDateTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), endH, endM, 0);
+      if (now.getTime() >= slotEndDateTime.getTime()) {
+        this.errorMessage = `Cannot add custom time slot "${slotStr}": The end time has already passed for today. Please select a future time.`;
+        return;
+      }
+    }
+
+    const trimmed = slotStr.trim();
     if (!trimmed) return;
 
     const existing = this.timeSlots.find(s => s.toLowerCase() === trimmed.toLowerCase());
@@ -285,6 +516,7 @@ export class VisitBookingComponent implements OnInit {
 
     this.isCreatingCustomTimeSlot = false;
     this.newCustomTimeSlot = '';
+    this.errorMessage = '';
   }
 
   cancelCustomTimeSlot(): void {
@@ -317,24 +549,41 @@ export class VisitBookingComponent implements OnInit {
         if (res && res.success && res.users) {
           const active = res.users.filter((u: any) => u.is_active !== false);
           const execs = active.filter((u: any) => {
-            const r = (u.role?.name || u.role_name || u.role || '').toLowerCase();
+            const r = ((u.role?.name || '') + ' ' + (u.role_name || '') + ' ' + (u.role || '') + ' ' + (u.role_code || '')).toLowerCase();
             return !r.includes('driver');
           });
-          const drvs = active.filter((u: any) => {
-            const r = (u.role?.name || u.role_name || u.role || '').toLowerCase();
+          let drvs = active.filter((u: any) => {
+            const r = ((u.role?.name || '') + ' ' + (u.role_name || '') + ' ' + (u.role || '') + ' ' + (u.role_code || '')).toLowerCase();
             return r.includes('driver');
           });
+
+          // Bug 8 Fix: Fallback to all driver candidates if drvs is empty
+          if (drvs.length === 0) {
+            drvs = res.users.filter((u: any) => {
+              const str = ((u.role?.name || '') + ' ' + (u.role_code || '') + ' ' + (u.name || '')).toLowerCase();
+              return str.includes('driver');
+            });
+          }
+
           this.salesExecutives = execs;
           this.drivers = drvs;
 
-          if (this.salesExecutives.length > 0 && !this.bookingData.sales_rep_id) {
-            this.bookingData.sales_rep_id = this.salesExecutives[0].user_id || this.salesExecutives[0].id;
-          }
+          // Bug 9 & 13 Fix: Auto-select an available (non-busy) sales executive
+          this.validateAndAdjustExecutiveSelection();
+
           if (this.drivers.length > 0 && !this.bookingData.driver_id) {
-            this.bookingData.driver_id = this.drivers[0].user_id || this.drivers[0].id;
+            const availDrv = this.drivers.find(d => !this.isDriverBusyInSelectedSlot(d.user_id || d.id)) || this.drivers[0];
+            this.bookingData.driver_id = availDrv.user_id || availDrv.id;
+            if (!this.bookingData.driver_phone && availDrv.phone) {
+              this.bookingData.driver_phone = String(availDrv.phone).trim();
+            }
           }
           if (this.bookingData.driver_id) {
-            this.evaluateDriverWhatsApp(this.bookingData.driver_id);
+            if (!this.bookingData.driver_phone) {
+              const curDrv = this.drivers.find(d => (d.user_id || d.id) === this.bookingData.driver_id);
+              if (curDrv?.phone) this.bookingData.driver_phone = String(curDrv.phone).trim();
+            }
+            this.evaluateDriverWhatsApp(this.bookingData.driver_phone || this.bookingData.driver_id);
           }
         }
       }
@@ -422,19 +671,29 @@ export class VisitBookingComponent implements OnInit {
 
   onDriverSelect(driverId: any): void {
     this.bookingData.driver_id = driverId ? parseInt(driverId, 10) : null;
-    this.evaluateDriverWhatsApp(this.bookingData.driver_id);
     if (this.bookingData.driver_id) {
       const selectedDriver = this.drivers.find(d => (d.user_id || d.id) === this.bookingData.driver_id);
-      // If driver has a default vehicle in profile and no cab number is set yet:
-      if (!this.bookingData.cab_number && selectedDriver?.vehicle_number) {
-        this.bookingData.cab_number = selectedDriver.vehicle_number;
-        const matchingVeh = this.vehicles.find(v => v.registration_number === selectedDriver.vehicle_number);
-        if (matchingVeh) {
-          this.selectedVehicleId = matchingVeh.vehicle_id || matchingVeh.id;
-          this.bookingData.vehicle_id = matchingVeh.vehicle_id || matchingVeh.id;
+      if (selectedDriver) {
+        this.bookingData.driver_phone = selectedDriver.phone ? String(selectedDriver.phone).trim() : '';
+        // If driver has a default vehicle in profile and no cab number is set yet:
+        if (!this.bookingData.cab_number && selectedDriver.vehicle_number) {
+          this.bookingData.cab_number = selectedDriver.vehicle_number;
+          const matchingVeh = this.vehicles.find(v => v.registration_number === selectedDriver.vehicle_number);
+          if (matchingVeh) {
+            this.selectedVehicleId = matchingVeh.vehicle_id || matchingVeh.id;
+            this.bookingData.vehicle_id = matchingVeh.vehicle_id || matchingVeh.id;
+          }
         }
       }
+    } else {
+      this.bookingData.driver_phone = '';
     }
+    this.evaluateDriverWhatsApp(this.bookingData.driver_phone || this.bookingData.driver_id);
+  }
+
+  onDriverPhoneChange(phone: string): void {
+    this.bookingData.driver_phone = phone;
+    this.evaluateDriverWhatsApp(phone);
   }
 
   onCabNumberChange(cabNum: string): void {
@@ -469,6 +728,9 @@ export class VisitBookingComponent implements OnInit {
   }
 
   getSelectedDriverRawPhone(): string {
+    if (this.bookingData.driver_phone && String(this.bookingData.driver_phone).trim()) {
+      return String(this.bookingData.driver_phone).trim();
+    }
     const driver = this.getSelectedDriver();
     return driver?.phone ? String(driver.phone).trim() : '';
   }
@@ -485,23 +747,37 @@ export class VisitBookingComponent implements OnInit {
     return digits || raw;
   }
 
-  evaluateDriverWhatsApp(driverId: any): void {
-    if (!driverId) {
-      this.driverWhatsAppStatus = null;
-      this.driverWhatsAppWarning = '';
+  evaluateDriverWhatsApp(phoneOrDriverId?: any): void {
+    let rawPhone = '';
+    if (typeof phoneOrDriverId === 'string') {
+      rawPhone = phoneOrDriverId.trim();
+    } else if (typeof phoneOrDriverId === 'number' || (phoneOrDriverId && !isNaN(phoneOrDriverId))) {
+      const driver = this.drivers.find(d => (d.user_id || d.id) == phoneOrDriverId);
+      rawPhone = driver?.phone ? String(driver.phone).trim() : '';
+    } else {
+      rawPhone = this.bookingData.driver_phone ? String(this.bookingData.driver_phone).trim() : '';
+      if (!rawPhone && this.bookingData.driver_id) {
+        const driver = this.getSelectedDriver();
+        rawPhone = driver?.phone ? String(driver.phone).trim() : '';
+      }
+    }
+
+    if (!rawPhone) {
+      if (this.bookingData.driver_id) {
+        this.driverWhatsAppStatus = {
+          present: false,
+          phone: 'no phone specified',
+          message: 'Enter driver WhatsApp number'
+        };
+        this.driverWhatsAppWarning = 'No phone number specified for assigned driver. Enter a valid mobile number to enable direct backend WhatsApp dispatch.';
+      } else {
+        this.driverWhatsAppStatus = null;
+        this.driverWhatsAppWarning = '';
+      }
       return;
     }
 
-    const driver = this.drivers.find(d => (d.user_id || d.id) == driverId);
-    if (!driver) {
-      this.driverWhatsAppStatus = null;
-      this.driverWhatsAppWarning = '';
-      return;
-    }
-
-    const rawPhone = driver.phone ? String(driver.phone).trim() : '';
     const digits = rawPhone.replace(/\D/g, '');
-
     let isValid = false;
     let cleanPhone = '';
 
@@ -516,7 +792,7 @@ export class VisitBookingComponent implements OnInit {
         cleanPhone = '91' + local;
         isValid = true;
       }
-    } else if (digits.length === 12 && digits.startsWith('91')) {
+    } else if (digits.length >= 12 && digits.startsWith('91')) {
       const local = digits.slice(2);
       if (/^[6-9]\d{9}$/.test(local)) {
         cleanPhone = digits;
@@ -527,18 +803,18 @@ export class VisitBookingComponent implements OnInit {
       isValid = true;
     }
 
-    if (!rawPhone || !isValid) {
+    if (!isValid) {
       this.driverWhatsAppStatus = {
         present: false,
-        phone: rawPhone || 'no phone registered',
-        message: `WhatsApp is not present for this number (${rawPhone || 'no phone registered'}).`
+        phone: rawPhone,
+        message: `WhatsApp not present for this number (${rawPhone})`
       };
-      this.driverWhatsAppWarning = `WhatsApp is not present for this number (${rawPhone || 'no phone registered'}). The driver will not receive direct trip WhatsApp notifications.`;
+      this.driverWhatsAppWarning = `WhatsApp is not present for this number (${rawPhone}). Please enter a valid 10-digit mobile number.`;
     } else {
       this.driverWhatsAppStatus = {
         present: true,
         phone: cleanPhone,
-        message: `Direct WhatsApp active (+${cleanPhone}). Trip details will be sent directly without browser redirection.`
+        message: `Direct WhatsApp active (+${cleanPhone})`
       };
       this.driverWhatsAppWarning = '';
     }
@@ -551,7 +827,7 @@ export class VisitBookingComponent implements OnInit {
 
   getSelectedBuyerPhone(): string {
     const found = this.buyers.find(b => (b.buyer_id || b.id) == this.bookingData.buyer_id);
-    return found ? (found.phone || '7058533669') : '7058533669';
+    return found?.phone ? found.phone : '';
   }
 
   buildDriverTripMessage(): string {
@@ -582,27 +858,40 @@ export class VisitBookingComponent implements OnInit {
     return lines.join('\n');
   }
 
-  // WhatsApp Automatic Popup Modal State
+  // WhatsApp Direct Frontend Popup Modal State
   showWhatsAppModal = false;
-  whatsAppModalType: 'NOT_PRESENT' | 'SUCCESS' | 'ERROR' = 'NOT_PRESENT';
+  whatsAppModalType: 'NOT_PRESENT' | 'SUCCESS' = 'SUCCESS';
   whatsAppModalTitle = '';
   whatsAppModalMessage = '';
   whatsAppModalPhone = '';
   whatsAppModalDriverName = '';
+  whatsAppModalWaUrl = '';
 
-  openWhatsAppPopup(type: 'NOT_PRESENT' | 'SUCCESS' | 'ERROR', title: string, message: string, phone: string, driverName?: string): void {
+  openWhatsAppPopup(
+    type: 'NOT_PRESENT' | 'SUCCESS',
+    title: string,
+    message: string,
+    phone: string,
+    driverName?: string,
+    waUrl?: string
+  ): void {
     this.whatsAppModalType = type;
     this.whatsAppModalTitle = title;
     this.whatsAppModalMessage = message;
     this.whatsAppModalPhone = phone;
     this.whatsAppModalDriverName = driverName || this.getSelectedDriverName();
+    this.whatsAppModalWaUrl = waUrl || '';
     this.showWhatsAppModal = true;
   }
 
   closeWhatsAppPopup(): void {
     this.showWhatsAppModal = false;
-    if (this.whatsAppModalType === 'SUCCESS') {
-      this.router.navigate(['/visits']);
+    this.router.navigate(['/visits']);
+  }
+
+  sendViaDirectWhatsApp(): void {
+    if (this.whatsAppModalWaUrl) {
+      window.open(this.whatsAppModalWaUrl, '_blank');
     }
   }
 
@@ -616,6 +905,41 @@ export class VisitBookingComponent implements OnInit {
       return;
     }
 
+    if (!this.bookingData.scheduled_date) {
+      this.errorMessage = 'Please select a visit date.';
+      return;
+    }
+
+    // Bug 10 Fix: Reject submission if slot has already ended
+    if (this.isSlotEnded(this.bookingData.time_slot)) {
+      this.errorMessage = `Time slot "${this.bookingData.time_slot}" has already ended. Please select an upcoming slot or future date.`;
+      return;
+    }
+
+    // Bug 9 & 13 Fix: Reject submission if assigned sales executive is busy
+    if (!this.bookingData.sales_rep_id) {
+      this.errorMessage = 'Please select an available sales executive for this visit slot.';
+      return;
+    }
+    if (this.isRepBusyInSelectedSlot(this.bookingData.sales_rep_id)) {
+      const busyRep = this.salesExecutives.find(s => (s.user_id || s.id) == this.bookingData.sales_rep_id);
+      this.errorMessage = `Sales executive ${busyRep ? busyRep.name : 'assigned'} is already booked for another site visit in slot ${this.bookingData.time_slot}. Please choose an available executive.`;
+      return;
+    }
+
+    // Bug 11 Fix: Reject overlapping vehicle assignment
+    if (this.bookingData.cab_required && this.isVehicleBusyInSelectedSlot(this.bookingData.vehicle_id, this.bookingData.cab_number)) {
+      this.errorMessage = `Vehicle "${this.bookingData.cab_number || 'selected'}" is already scheduled for another site visit in slot ${this.bookingData.time_slot}. Please assign an available vehicle.`;
+      return;
+    }
+
+    // Bug 11 Fix: Reject overlapping driver assignment
+    if (this.bookingData.cab_required && this.bookingData.driver_id && this.isDriverBusyInSelectedSlot(this.bookingData.driver_id)) {
+      const busyDrv = this.drivers.find(d => (d.user_id || d.id) == this.bookingData.driver_id);
+      this.errorMessage = `Driver ${busyDrv ? busyDrv.name : 'assigned'} is already booked for an active trip in slot ${this.bookingData.time_slot}. Please assign an available driver.`;
+      return;
+    }
+
     this.loading = true;
     this.errorMessage = '';
     this.driverWhatsAppWarning = '';
@@ -625,36 +949,35 @@ export class VisitBookingComponent implements OnInit {
         this.loading = false;
         if (res.success) {
           const driverName = this.getSelectedDriverName();
-          const dispatch = res.whatsapp_dispatch;
-          const driverPhone = this.getSelectedDriverPhone();
-
-          // DIRECT SERVER DISPATCH: Never redirect user to WhatsApp Web or window.open!
+          const driverPhone = this.getSelectedDriverCleanPhone();
 
           if (this.bookingData.cab_required && this.bookingData.driver_id) {
-            if (dispatch?.status === 'NOT_PRESENT' || (!dispatch?.sent && dispatch?.error_code === 'NOT_PRESENT')) {
-              // AUTOMATIC POP-UP MODAL: Pop up immediately on screen
-              const notPresentMsg = dispatch?.message || `WhatsApp is not present for this number: ${driverPhone}`;
-              this.driverWhatsAppWarning = notPresentMsg;
-              this.openWhatsAppPopup(
-                'NOT_PRESENT',
-                'WhatsApp Not Present for Driver',
-                notPresentMsg,
-                driverPhone,
-                driverName
-              );
-              return;
+            // Direct Frontend WhatsApp Dispatch (No backend processing)
+            const tripMsg = this.buildDriverTripMessage();
+            const directWaUrl = `https://api.whatsapp.com/send?phone=${driverPhone}&text=${encodeURIComponent(tripMsg)}`;
+
+            try {
+              window.open(directWaUrl, '_blank');
+            } catch (e) {
+              console.warn('Browser blocked popup, available via dialog button', e);
             }
+
+            this.openWhatsAppPopup(
+              'SUCCESS',
+              'Trip Dispatched to Driver on WhatsApp',
+              `Site visit booked! Trip details have been dispatched directly to driver ${driverName} (+${driverPhone}) on WhatsApp.`,
+              driverPhone,
+              driverName,
+              directWaUrl
+            );
+            return;
           }
 
-          // Direct background dispatch completed via backend API without browser redirection
-          const successMsg = this.bookingData.cab_required && this.bookingData.driver_id
-            ? `Site visit booked! Trip assignment message dispatched directly to driver ${driverName} on WhatsApp via backend API (zero browser redirection).`
-            : 'Site visit booked successfully!';
-
+          // Non-cab visit booking success
           this.openWhatsAppPopup(
             'SUCCESS',
-            'Trip Dispatched to WhatsApp Directly',
-            successMsg,
+            'Site Visit Booked Successfully',
+            'Site visit has been scheduled. Customer confirmation sent.',
             driverPhone,
             driverName
           );

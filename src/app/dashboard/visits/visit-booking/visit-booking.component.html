@@ -22,7 +22,8 @@
         {{ errorMessage }}
       </div>
 
-      <div *ngIf="driverWhatsAppWarning && !errorMessage" class="error-alert warning-alert" style="background: #fffbeb; border-color: #fde68a; color: #92400e; display: flex; align-items: center; gap: 0.5rem;">
+      <div *ngIf="driverWhatsAppWarning && !errorMessage" class="error-alert warning-alert"
+        style="background: #fffbeb; border-color: #fde68a; color: #92400e; display: flex; align-items: center; gap: 0.5rem;">
         <mat-icon style="font-size: 18px; width: 18px; height: 18px; color: #d97706;">warning</mat-icon>
         <span>{{ driverWhatsAppWarning }}</span>
       </div>
@@ -64,8 +65,8 @@
           <mat-form-field appearance="outline" class="w-100">
             <mat-label>VISIT DATE</mat-label>
             <input #visitDateInput matInput type="date" [(ngModel)]="bookingData.scheduled_date"
-              (ngModelChange)="onDateChange()"
-              (click)="openDateTimePicker(visitDateInput)" name="scheduled_date" required />
+              (ngModelChange)="onDateChange()" (click)="openDateTimePicker(visitDateInput)" name="scheduled_date"
+              required />
             <button mat-icon-button matSuffix type="button"
               (click)="openDateTimePicker(visitDateInput); $event.stopPropagation()" matTooltip="Open Date Picker">
               <mat-icon>calendar_month</mat-icon>
@@ -76,13 +77,14 @@
             <mat-label>AVAILABLE TIME SLOT</mat-label>
             <mat-select [(ngModel)]="bookingData.time_slot" name="time_slot"
               (selectionChange)="onTimeSlotChange($event.value)">
-              <mat-option *ngFor="let slot of timeSlots" [value]="slot">
-                {{ slot }}
+              <mat-option *ngFor="let slot of timeSlots" [value]="slot" [disabled]="isSlotEnded(slot)">
+                {{ slot }} <span *ngIf="isSlotEnded(slot)" class="slot-avail-tag status-busy"
+                  style="margin-left: 0.4rem; font-size: 0.68rem;">Ended</span>
               </mat-option>
               <mat-divider></mat-divider>
               <mat-option value="__create_new_slot__" class="create-new-option">
                 <mat-icon class="create-new-icon">add_circle</mat-icon>
-                <span class="create-new-text">+ Create Custom Time Slot...</span>
+                <span class="create-new-text">Create Custom Time Slot...</span>
               </mat-option>
             </mat-select>
           </mat-form-field>
@@ -90,8 +92,10 @@
           <mat-form-field appearance="outline" class="w-100">
             <mat-label>ASSIGNED SALES EXECUTIVE</mat-label>
             <mat-select [(ngModel)]="bookingData.sales_rep_id" name="sales_rep_id">
-              <mat-option *ngFor="let s of salesExecutives" [value]="s.user_id || s.id">
-                {{ s.name }} &mdash; <span class="slot-avail-tag" [ngClass]="getRepSlotStatusClass(s)">{{ getRepSlotStatusText(s) }}</span>
+              <mat-option *ngFor="let s of salesExecutives" [value]="s.user_id || s.id"
+                [disabled]="isRepBusyInSelectedSlot(s.user_id || s.id)">
+                {{ s.name }} &mdash; <span class="slot-avail-tag" [ngClass]="getRepSlotStatusClass(s)">{{
+                  getRepSlotStatusText(s) }}</span>
               </mat-option>
             </mat-select>
           </mat-form-field>
@@ -161,7 +165,7 @@
       <!-- Section 3: Luxury Cab Pickup Logistics -->
       <div class="form-section">
         <div class="section-heading">3. FLEET VEHICLE &amp; CAB PICKUP LOGISTICS (SOW SEC 11)</div>
-        <div class="form-grid-2">
+        <div class="form-grid-fleet-top">
           <mat-form-field appearance="outline" class="w-100">
             <mat-label>CAB PICKUP REQUIRED?</mat-label>
             <mat-select [(ngModel)]="bookingData.cab_required" name="cab_required">
@@ -184,14 +188,17 @@
           </mat-form-field>
         </div>
 
-        <div class="form-grid-2" *ngIf="bookingData.cab_required" style="margin-top: 0.5rem;">
+        <div class="form-grid-fleet-driver" *ngIf="bookingData.cab_required" style="margin-top: 0.5rem;">
           <div class="driver-select-container">
             <mat-form-field appearance="outline" class="w-100">
               <mat-label>ASSIGNED DRIVER</mat-label>
               <mat-select [(ngModel)]="bookingData.driver_id" (selectionChange)="onDriverSelect($event.value)"
                 name="driver_id">
-                <mat-option *ngFor="let d of drivers" [value]="d.user_id || d.id">
-                  {{ d.name }} &mdash; <span class="slot-avail-tag" [ngClass]="getDriverSlotStatusClass(d)">{{ getDriverSlotStatusText(d) }}</span>
+                <mat-option [value]="null">-- Select Company Driver / Auto-Dispatch --</mat-option>
+                <mat-option *ngFor="let d of drivers" [value]="d.user_id || d.id"
+                  [disabled]="isDriverBusyInSelectedSlot(d.user_id || d.id)">
+                  {{ d.name }} &mdash; <span class="slot-avail-tag" [ngClass]="getDriverSlotStatusClass(d)">{{
+                    getDriverSlotStatusText(d) }}</span>
                 </mat-option>
               </mat-select>
             </mat-form-field>
@@ -201,32 +208,52 @@
               <mat-icon>verified</mat-icon>
               <span>{{ getSelectedDriverAvailabilitySummary() }}</span>
             </div>
+          </div>
 
-            <!-- Real-time WhatsApp Presence Feedback directly on the driver field -->
+          <div class="driver-phone-container">
+            <mat-form-field appearance="outline" class="w-100">
+              <mat-label>DRIVER WHATSAPP NUMBER (SPECIFIC)</mat-label>
+              <mat-icon matPrefix class="field-icon" style="color: #10b981; margin-right: 6px;">phone</mat-icon>
+              <input matInput type="tel" [(ngModel)]="bookingData.driver_phone"
+                (ngModelChange)="onDriverPhoneChange($event)" name="driver_phone" placeholder="e.g. 7058533669"
+                maxlength="15" />
+            </mat-form-field>
+
+            <!-- Real-time WhatsApp Presence Feedback directly under the phone field -->
             <div *ngIf="driverWhatsAppStatus" class="driver-wa-live-badge"
-              [class.wa-present]="driverWhatsAppStatus.present"
-              [class.wa-not-present]="!driverWhatsAppStatus.present">
-              <mat-icon class="wa-badge-icon">{{ driverWhatsAppStatus.present ? 'check_circle' : 'error' }}</mat-icon>
+              [class.wa-present]="driverWhatsAppStatus.present" [class.wa-not-present]="!driverWhatsAppStatus.present">
+              <mat-icon class="wa-badge-icon">{{ driverWhatsAppStatus.present ? 'check_circle' : 'error_outline'
+                }}</mat-icon>
               <span class="wa-badge-text">
-                <strong *ngIf="!driverWhatsAppStatus.present">WhatsApp is not present for this number: </strong>
                 {{ driverWhatsAppStatus.message }}
               </span>
             </div>
           </div>
 
-          <mat-form-field appearance="outline" class="w-100">
-            <mat-label>DISPATCHED CAB REGISTRATION NO.</mat-label>
-            <input matInput type="text" [(ngModel)]="bookingData.cab_number" (ngModelChange)="onCabNumberChange($event)"
-              name="cab_number" placeholder="e.g. KA-01-MJ-8822" class="font-mono text-uppercase" />
-            <mat-hint>Assign any company fleet car or alternate vehicle to this driver</mat-hint>
-          </mat-form-field>
+          <div class="cab-input-container">
+            <mat-form-field appearance="outline" class="w-100">
+              <mat-label>DISPATCHED CAB REGISTRATION NO.</mat-label>
+              <input matInput type="text" [(ngModel)]="bookingData.cab_number"
+                (ngModelChange)="onCabNumberChange($event)" name="cab_number" placeholder="e.g. KA-01-MJ-8822"
+                class="font-mono text-uppercase" />
+            </mat-form-field>
+
+            <!-- Real-time Vehicle Availability Feedback directly under the vehicle field -->
+            <div *ngIf="bookingData.cab_number" class="cab-assigned-badge"
+              [ngClass]="getVehicleSlotStatusClass(bookingData.vehicle_id, bookingData.cab_number)">
+              <mat-icon>{{ isVehicleBusyInSelectedSlot(bookingData.vehicle_id, bookingData.cab_number) ? 'warning' :
+                'verified' }}</mat-icon>
+              <span>{{ getVehicleAvailabilitySummary(bookingData.vehicle_id, bookingData.cab_number) }}</span>
+            </div>
+          </div>
         </div>
 
         <div class="fleet-assignment-status" *ngIf="bookingData.cab_required">
           <mat-icon class="fleet-status-icon">directions_car</mat-icon>
           <div class="fleet-status-text">
             <span>
-              Assigned Driver: <strong>{{ getSelectedDriverName() }}</strong> &bull;
+              Assigned Driver: <strong>{{ getSelectedDriverName() }}</strong> ({{ getSelectedDriverPhone() || 'No Phone'
+              }}) &bull;
               Dispatched Cab: <strong class="font-mono">{{ bookingData.cab_number || 'No Vehicle Assigned' }}</strong>
             </span>
             <span class="fleet-reassign-hint">
@@ -235,48 +262,58 @@
           </div>
         </div>
 
-        <div class="form-field full-width" *ngIf="bookingData.cab_required" style="margin-top: 0.5rem;">
+        <!-- 2-Column Row for Pickup Address & Special Notes when cab is required -->
+        <div class="form-grid-2" *ngIf="bookingData.cab_required" style="margin-top: 0.75rem;">
           <mat-form-field appearance="outline" class="w-100">
             <mat-label>BUYER PICKUP ADDRESS</mat-label>
             <input matInput type="text" [(ngModel)]="bookingData.pickup_address" name="pickup_address"
               placeholder="Customer Residence / Office" />
           </mat-form-field>
+
+          <mat-form-field appearance="outline" class="w-100">
+            <mat-label>SPECIAL VISIT NOTES</mat-label>
+            <input matInput type="text" [(ngModel)]="bookingData.notes" name="notes"
+              placeholder="Confirm buyer preferred floor plan copies ready in sales lounge." />
+          </mat-form-field>
         </div>
 
-        <!-- Automated WhatsApp Notification to Driver Card -->
+        <!-- If cab is not required, show notes as full width -->
+        <div class="form-field full-width" *ngIf="!bookingData.cab_required" style="margin-top: 0.75rem;">
+          <mat-form-field appearance="outline" class="w-100">
+            <mat-label>SPECIAL VISIT NOTES</mat-label>
+            <textarea matInput rows="2" [(ngModel)]="bookingData.notes" name="notes"
+              placeholder="Confirm buyer preferred floor plan copies ready in sales lounge."></textarea>
+          </mat-form-field>
+        </div>
+
+        <!-- Direct Frontend WhatsApp Notification to Driver Card -->
         <div class="whatsapp-dispatch-card" *ngIf="bookingData.cab_required && bookingData.driver_id">
-          <div class="wa-header">
-            <div class="wa-icon-box">
-              <mat-icon>chat</mat-icon>
-            </div>
-            <div class="wa-title-block">
-              <div class="wa-title-row">
-                <span class="wa-title">Direct Automated WhatsApp Notification to Driver</span>
-                <span class="wa-badge">DIRECT DISPATCH</span>
+          <div class="wa-compact-row">
+            <div class="wa-header-group">
+              <div class="wa-icon-box">
+                <mat-icon>chat</mat-icon>
               </div>
-              <p class="wa-desc">
-                When booked, trip assignment is sent directly from the server to <strong>{{ getSelectedDriverName() }}</strong>'s WhatsApp (+{{ getSelectedDriverCleanPhone() }}).
-                <strong>Zero browser redirection:</strong> you will stay on your dashboard without WhatsApp Web opening.
-              </p>
+              <div class="wa-title-block">
+                <div class="wa-title-row">
+                  <span class="wa-title">Direct WhatsApp Notification to Driver</span>
+                  <span class="wa-badge">DIRECT FRONTEND DISPATCH</span>
+                </div>
+                <p class="wa-desc">
+                  When booked, trip assignment coordinates are sent directly to driver <strong>{{
+                    getSelectedDriverName() }}</strong>'s WhatsApp (+{{ getSelectedDriverCleanPhone() }}).
+                </p>
+              </div>
             </div>
-          </div>
-          <div class="wa-preview-pill">
-            <mat-icon class="preview-icon">contact_phone</mat-icon>
-            <span>Passenger: <strong>{{ getSelectedBuyerName() }}</strong> ({{ getSelectedBuyerPhone() }}) &bull;
-              Pickup: <strong>{{ bookingData.pickup_address || 'Customer Residence' }}</strong></span>
+            <div class="wa-preview-pill">
+              <mat-icon class="preview-icon">contact_phone</mat-icon>
+              <span>Passenger: <strong>{{ getSelectedBuyerName() }}</strong> ({{ getSelectedBuyerPhone() }}) &bull;
+                Pickup: <strong>{{ bookingData.pickup_address || 'Customer Residence' }}</strong></span>
+            </div>
           </div>
           <div *ngIf="driverWhatsAppStatus && !driverWhatsAppStatus.present" class="wa-not-present-warning-pill">
             <mat-icon class="pill-warn-icon">error_outline</mat-icon>
             <span><strong>WhatsApp is not present for this number:</strong> {{ driverWhatsAppStatus.message }}</span>
           </div>
-        </div>
-
-        <div class="form-field full-width" style="margin-top: 0.5rem;">
-          <mat-form-field appearance="outline" class="w-100">
-            <mat-label>SPECIAL VISIT NOTES</mat-label>
-            <textarea matInput rows="3" [(ngModel)]="bookingData.notes" name="notes"
-              placeholder="Confirm buyer preferred floor plan copies ready in sales lounge."></textarea>
-          </mat-form-field>
         </div>
       </div>
 
@@ -291,16 +328,22 @@
     </form>
   </mat-card>
 
-  <!-- Automatic WhatsApp Pop-up Modal (Zero Browser Redirection) -->
+  <!-- Direct Frontend WhatsApp Pop-up Modal -->
   <div *ngIf="showWhatsAppModal" class="modal-backdrop" (click)="closeWhatsAppPopup()">
-    <div class="modal-card modal-wa-popup" (click)="$event.stopPropagation()" [ngClass]="{'popup-not-present': whatsAppModalType === 'NOT_PRESENT', 'popup-success': whatsAppModalType === 'SUCCESS'}">
+    <div class="modal-card modal-wa-popup" (click)="$event.stopPropagation()" [ngClass]="{
+        'popup-not-present': whatsAppModalType === 'NOT_PRESENT',
+        'popup-success': whatsAppModalType === 'SUCCESS'
+      }">
       <div class="wa-popup-header">
-        <div class="wa-popup-icon-wrapper" [ngClass]="{'icon-warn': whatsAppModalType === 'NOT_PRESENT', 'icon-check': whatsAppModalType === 'SUCCESS'}">
+        <div class="wa-popup-icon-wrapper" [ngClass]="{
+            'icon-warn': whatsAppModalType === 'NOT_PRESENT',
+            'icon-check': whatsAppModalType === 'SUCCESS'
+          }">
           <mat-icon *ngIf="whatsAppModalType === 'NOT_PRESENT'">warning_amber</mat-icon>
           <mat-icon *ngIf="whatsAppModalType === 'SUCCESS'">check_circle</mat-icon>
         </div>
         <div class="wa-popup-title-area">
-          <div class="wa-popup-pretitle">WHATSAPP DIRECT SERVER DISPATCH</div>
+          <div class="wa-popup-pretitle">DIRECT WHATSAPP DISPATCH</div>
           <h3 class="wa-popup-title">{{ whatsAppModalTitle }}</h3>
         </div>
         <button mat-icon-button type="button" class="btn-close-modal" (click)="closeWhatsAppPopup()">
@@ -329,25 +372,38 @@
             <span class="detail-val"><strong>{{ whatsAppModalDriverName }}</strong></span>
           </div>
           <div class="detail-row">
-            <span class="detail-label">Driver Phone:</span>
-            <span class="detail-val font-mono">{{ whatsAppModalPhone || 'No phone registered' }}</span>
+            <span class="detail-label">Driver WhatsApp:</span>
+            <span class="detail-val font-mono">{{ whatsAppModalPhone ? '+' + whatsAppModalPhone : 'No phone registered' }}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Dispatched Cab:</span>
+            <span class="detail-val font-mono">{{ bookingData.cab_number || 'Company Vehicle' }}</span>
           </div>
           <div class="detail-row">
             <span class="detail-label">Dispatch Method:</span>
-            <span class="detail-val">Backend Server API (Zero browser redirection)</span>
+            <span class="detail-val">Direct Frontend WhatsApp Dispatch</span>
           </div>
+        </div>
+
+        <!-- Direct 1-Click WhatsApp Trigger -->
+        <div *ngIf="whatsAppModalWaUrl" class="wa-direct-send-block">
+          <button mat-flat-button type="button" class="btn-wa-direct-send" (click)="sendViaDirectWhatsApp()">
+            <mat-icon>chat</mat-icon>
+            <span>Open WhatsApp Chat with {{ whatsAppModalDriverName }}</span>
+          </button>
         </div>
 
         <div *ngIf="whatsAppModalType === 'NOT_PRESENT'" class="wa-popup-help">
           <mat-icon class="help-icon">info</mat-icon>
-          <span>The site visit is booked, but this driver cannot receive automated WhatsApp trip coordinates because their mobile number is not registered on WhatsApp. You can update the driver's phone in <strong>Settings &rarr; Users &amp; Roles</strong>.</span>
+          <span>The site visit is booked, but this driver cannot receive WhatsApp trip coordinates because
+            their mobile number is not registered on WhatsApp. You can update the driver's phone in <strong>Settings
+              &rarr; Users &amp; Roles</strong>.</span>
         </div>
       </div>
 
       <div class="wa-popup-footer">
         <button mat-flat-button color="primary" type="button" (click)="closeWhatsAppPopup()" class="btn-wa-dismiss">
-          <span *ngIf="whatsAppModalType === 'NOT_PRESENT'">Acknowledge &amp; Review Booking</span>
-          <span *ngIf="whatsAppModalType === 'SUCCESS'">Go to Visits Command Hub &rarr;</span>
+          <span>Done &amp; Go to Visits &rarr;</span>
         </button>
       </div>
     </div>

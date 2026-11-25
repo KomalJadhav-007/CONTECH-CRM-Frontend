@@ -147,6 +147,12 @@ export class TaskListComponent implements OnInit, OnDestroy {
   next_follow_up_date = '';
   next_follow_up_priority = 'HIGH';
 
+  get minDueDateTime(): string {
+    const now = new Date();
+    const tzOffset = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - tzOffset).toISOString().slice(0, 16);
+  }
+
   ngOnInit(): void {
     try {
       const savedFilter = localStorage.getItem('contech_tasks_filter_status');

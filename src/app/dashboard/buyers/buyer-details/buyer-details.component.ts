@@ -62,6 +62,12 @@ export class BuyerDetailsComponent implements OnInit {
     manual_intent_band: 'HIGH'
   };
 
+  get minDueDateTime(): string {
+    const now = new Date();
+    const tzOffset = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - tzOffset).toISOString().slice(0, 16);
+  }
+
   // Booking Modal State (SOW Sec 13)
   showBookingModal = false;
   bookingForm: any = {
