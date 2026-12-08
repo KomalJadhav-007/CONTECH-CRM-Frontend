@@ -2,12 +2,9 @@ const getApiUrl = (): string => {
   if (typeof window !== 'undefined' && window.location) {
     const protocol = window.location.protocol || 'http:';
     const hostname = window.location.hostname || '192.168.29.8';
-    const port = (window.location.port && window.location.port !== '80' && window.location.port !== '443')
-      ? `:${window.location.port}`
-      : '';
-    return `${protocol}//${hostname}${port}/api`;
+    return `${protocol}//${hostname}:5000/api`;
   }
-  return 'http://192.168.29.8/api';
+  return 'http://localhost:5000/api';
 };
 
 export const environment = {
